@@ -199,33 +199,39 @@ def test_doctor_reports_selected_runtime(run, runtime: str, compose_provider: st
 
 def test_full_instance_lifecycle(run, compose_provider: str) -> None:
     run("instance", "create", "smoke", "--apply")
-    listing = json.loads(run("instance", "list", "--json").stdout)
-    assert [entry["name"] for entry in listing] == ["smoke"]
-    assert listing[0]["http_port"] == 18069
+    removed = False
+    try:
+        listing = json.loads(run("instance", "list", "--json").stdout)
+        assert [entry["name"] for entry in listing] == ["smoke"]
+        assert listing[0]["http_port"] == 18069
 
-    shown = json.loads(run("instance", "show", "smoke", "--json").stdout)
-    assert shown["reachable"] is True
-    states = {c["service"]: c["state"] for c in shown["containers"]}
-    assert states.get("web") == "running"
-    assert states.get("db") == "running"
+        shown = json.loads(run("instance", "show", "smoke", "--json").stdout)
+        assert shown["reachable"] is True
+        states = {c["service"]: c["state"] for c in shown["containers"]}
+        assert states.get("web") == "running"
+        assert states.get("db") == "running"
 
-    run("db", "create", "smokedb")
-    databases = json.loads(run("db", "list", "--json").stdout)
-    assert "smokedb" in [db["name"] for db in databases]
+        run("db", "create", "smokedb")
+        databases = json.loads(run("db", "list", "--json").stdout)
+        assert "smokedb" in [db["name"] for db in databases]
 
-    run("instance", "stop", "smoke")
-    stopped = json.loads(run("instance", "show", "smoke", "--json").stdout)
-    states = {c["service"]: c["state"] for c in stopped["containers"]}
-    assert states.get("web") in ("exited", "stopped")
+        run("instance", "stop", "smoke")
+        stopped = json.loads(run("instance", "show", "smoke", "--json").stdout)
+        states = {c["service"]: c["state"] for c in stopped["containers"]}
+        assert states.get("web") in ("exited", "stopped")
 
-    run("instance", "start", "smoke")
-    started = json.loads(run("instance", "show", "smoke", "--json").stdout)
-    states = {c["service"]: c["state"] for c in started["containers"]}
-    assert states.get("web") == "running"
+        run("instance", "start", "smoke")
+        started = json.loads(run("instance", "show", "smoke", "--json").stdout)
+        states = {c["service"]: c["state"] for c in started["containers"]}
+        assert states.get("web") == "running"
 
-    run("instance", "remove", "smoke", "--remove-data", "--apply", "--yes")
-    empty = json.loads(run("instance", "list", "--json").stdout)
-    assert empty == []
+        run("instance", "remove", "smoke", "--remove-data", "--apply", "--yes")
+        removed = True
+        empty = json.loads(run("instance", "list", "--json").stdout)
+        assert empty == []
+    finally:
+        if not removed:
+            run("instance", "remove", "smoke", "--remove-data", "--apply", "--yes", check=False)
 
 
 def test_ingress_mode_stack(run, cli_env: dict[str, str]) -> None:
@@ -269,15 +275,17 @@ def test_ingress_mode_stack(run, cli_env: dict[str, str]) -> None:
         assert probe.returncode == 0, probe.stdout + probe.stderr
         assert "ingress" in probe.stdout
     finally:
-        run("instance", "remove", "ingress", "--remove-data", "--apply", "--yes")
-        subprocess.run(
-            ["podman", "network", "rm", network],
-            capture_output=True,
-            text=True,
-            env=cli_env,
-            timeout=60,
-            check=False,
-        )
+        try:
+            run("instance", "remove", "ingress", "--remove-data", "--apply", "--yes")
+        finally:
+            subprocess.run(
+                ["podman", "network", "rm", network],
+                capture_output=True,
+                text=True,
+                env=cli_env,
+                timeout=60,
+                check=False,
+            )
 
 
 def _stack_file(cli_env: dict[str, str], name: str, filename: str) -> Path:
